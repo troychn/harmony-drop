@@ -229,7 +229,7 @@ final class Router: @unchecked Sendable {
             return .text(200, "ok")
         }
         if request.path == "/" {
-            return errorPage(404, "没有可用的链接", "请在 Mac 菜单栏打开「互传台」，用手机扫描面板上的二维码。")
+            return errorPage(404, "没有可用的链接", "请在 Mac 上打开「互传台」，用手机扫描窗口里的二维码。")
         }
         guard let route = Self.split(path: request.path) else {
             return notFoundPage()
@@ -464,7 +464,7 @@ final class Router: @unchecked Sendable {
         <body><main class="card">
           <h1>\(escape(title))</h1>
           <p>\(escape(message))</p>
-          <p class="hint">在 Mac 菜单栏的「互传台」面板可以复制新链接或重新生成。</p>
+          <p class="hint">在 Mac 上的「互传台」窗口里可以复制新链接或重新生成。</p>
         </main></body></html>
         """
     }

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 菜单栏面板：严格按 macOS HIG 组织信息层级
+/// 主窗口内容：严格按 macOS HIG 组织信息层级
 /// 状态 → 链接与二维码 → 主要操作 → 分享目录 → 最近传输 → 页脚（提示与退出）。
 @MainActor
 struct PanelView: View {
@@ -20,11 +20,11 @@ struct PanelView: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxHeight: 470)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             footer
         }
-        .frame(width: 360)
+        .frame(minWidth: 420, idealWidth: 440, minHeight: 600, idealHeight: 660)
     }
 
     // MARK: - 状态区
@@ -262,7 +262,7 @@ struct PanelView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
-                Text("关掉面板不会停服务，退出 App 才停止。")
+                Text("关掉这个窗口就退出，服务随之停止。")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: 8)

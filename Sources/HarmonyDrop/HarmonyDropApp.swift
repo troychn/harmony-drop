@@ -3,12 +3,17 @@ import SwiftUI
 
 // MARK: - 启动参数
 
-/// 支持 --headless / --share-path / --port，方便命令行冒烟测试；不带参数就是正常菜单栏 App。
+/// 支持 --headless / --share-path / --port，方便命令行冒烟测试；不带参数就是正常窗口 App。
 struct LaunchOptions {
     var headless = false
     var sharePath: String?
     var uploadPath: String?
     var port: UInt16?
+    /// 自检用：启动 N 秒后自动关窗，验证「关窗即退出、端口释放」。
+    var closeAfter: Double?
+
+    /// 进程内只解析一次，AppDelegate 与入口共用。
+    static let current = LaunchOptions(arguments: CommandLine.arguments)
 
     init(arguments: [String]) {
         var index = 1
@@ -31,6 +36,11 @@ struct LaunchOptions {
                     if let value = UInt16(arguments[index + 1]) { port = value }
                     index += 1
                 }
+            case "--close-after":
+                if index + 1 < arguments.count {
+                    closeAfter = Double(arguments[index + 1])
+                    index += 1
+                }
             default:
                 break
             }
@@ -44,7 +54,7 @@ struct LaunchOptions {
 @main
 struct HarmonyDropMain {
     static func main() {
-        let options = LaunchOptions(arguments: CommandLine.arguments)
+        let options = LaunchOptions.current
         if options.headless {
             HeadlessRunner.run(options)
         }
@@ -116,23 +126,34 @@ struct HarmonyDropApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra {
+        // 普通窗口应用：打开即见界面，关掉窗口即退出（服务随之停止）。
+        Window("互传台", id: "main") {
             PanelView()
-        } label: {
-            Image(systemName: "arrow.up.arrow.down.circle")
-                .help("互传台")
         }
-        .menuBarExtraStyle(.window)
+        .defaultSize(width: 440, height: 660)
+        .defaultPosition(.center)
     }
 }
 
-/// 生命周期钩子：LSUIElement 应用没有窗口，服务在启动完成时拉起。
+/// 生命周期钩子：打开 App 即启动服务，关掉最后一个窗口即退出并停止服务。
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
-            NSApp.setActivationPolicy(.accessory)
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
             AppModel.shared.start()
+
+            if let seconds = LaunchOptions.current.closeAfter {
+                DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+                    NSApp.windows.first(where: { $0.canBecomeKey })?.close()
+                }
+            }
         }
+    }
+
+    /// 用户关掉窗口就等于结束这个 App —— 后台不再留任何东西。
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -8,7 +8,7 @@ let package = Package(
         .executable(name: "HarmonyDrop", targets: ["HarmonyDrop"]),
     ],
     targets: [
-        // 菜单栏 App 本体（Swift 6 语言模式，无第三方依赖）
+        // 主窗口 App 本体（Swift 6 语言模式，无第三方依赖）
         .executableTarget(
             name: "HarmonyDrop",
             path: "Sources/HarmonyDrop",

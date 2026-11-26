@@ -1,17 +1,17 @@
 # 互传台 HarmonyDrop
 
-macOS 菜单栏小工具：Mac 和鸿蒙手机连同一个 Wi-Fi，就能用手机浏览器和 Mac 互传文件。
+macOS 小工具：Mac 和鸿蒙手机连同一个 Wi-Fi，就能用手机浏览器和 Mac 互传文件。
 手机端不用装 App，扫码或打开一个链接即可；文件只在局域网内流动，不经过任何服务器。
 
 ## 功能
 
-- 菜单栏常驻（无 Dock 图标），点图标弹出面板：状态、地址、二维码、分享文件、最近传输、退出。
+- 打开就是一个主窗口（Dock 里有图标）：状态、地址、二维码、分享文件、最近传输、退出；关掉窗口即退出。
 - 内置极简 HTTP/1.1 服务器（Network.framework `NWListener`），默认监听 `0.0.0.0:8848`。
 - 每个会话一个 8 位随机 token，链接形如 `http://192.168.1.5:8848/t/abcd2345/`；30 分钟无访问自动失效并换新 token。
 - 手机页面：文件列表 + 单个下载 + 「打包下载全部」（流式 ZIP，不落临时文件）+ 上传表单。
 - 下载支持 `Range`（拖动进度条、断点续传）；上传流式落盘，单文件上限 4 GB，重名自动加「 2」「 3」。
 - 最近 10 条传输记录（时间、方向、文件名、大小）保存在内存里。
-- 打开 App 即启动 8848 服务，退出 App（面板「退出」或 ⌘Q）即停止服务并释放端口；没有 launchd 守护进程、没有开机自启、没有子进程残留。
+- 打开 App 即启动 8848 服务；关掉窗口、点「退出」或按 ⌘Q 都等于退出 App，服务随之停止并释放端口；没有 launchd 守护进程、没有开机自启、没有子进程残留。
 - 应用图标是内置的「⇄ 互传」图（`Resources/AppIcon.icns`，由 `scripts/make_icon.py` 生成，可改色重出）。
 
 ## 构建与安装
@@ -38,7 +38,7 @@ bash scripts/install.sh      # 构建 + 拷到 /Applications/互传台.app + 校
 
 ## 使用
 
-1. 启动后菜单栏出现上下箭头图标，点开面板，确认状态是「运行中 · 端口 8848」。
+1. 打开「互传台」，窗口里确认状态是「运行中 · 端口 8848」（绿色圆点）。
 2. 手机相机扫码，或在浏览器输入面板上的地址 `http://<Mac 局域网 IP>:8848/t/<token>/`。
 3. 手机页面顶部「打包下载全部」下载 ZIP；每个文件右侧「下载」单独下载；底部「上传到 Mac」把手机文件传过来。
 4. Mac 上收到的文件在 `~/Downloads/互传台/来自手机/`，面板「接收文件夹」可直接打开。
@@ -50,14 +50,14 @@ bash scripts/install.sh      # 构建 + 拷到 /Applications/互传台.app + 校
 HarmonyDrop/
 ├── Package.swift                 SwiftPM 清单（Swift 6 语言模式，可执行目标 + 测试目标）
 ├── Sources/HarmonyDrop/
-│   ├── HarmonyDropApp.swift      @main、MenuBarExtra、AppDelegate、AppModel、--headless 入口
-│   ├── PanelView.swift           菜单栏面板（HIG 布局，macOS 26+ 液态玻璃）
+│   ├── HarmonyDropApp.swift      @main、Window 场景、AppDelegate、AppModel、--headless 入口
+│   ├── PanelView.swift           主窗口内容（HIG 布局，macOS 26+ 液态玻璃）
 │   ├── Session.swift             token、30 分钟滑动过期、文件快照、传输记录
 │   ├── HTTPServer.swift          NWListener HTTP/1.1 服务器 + 路由 + Range + 流式响应
 │   ├── UploadSink.swift          multipart 流式落盘、重名避让、4 GB 上限
 │   ├── ZipStream.swift           ZIP_STORED 流式打包（data descriptor + UTF-8 文件名）
 │   └── QRCode.swift              CoreImage 生成二维码
-├── Resources/Info.plist          LSUIElement、本地网络说明、Bundle 元信息
+├── Resources/Info.plist          本地网络说明、Bundle 元信息
 ├── Tests/HarmonyDropTests/       Swift Testing 单元测试
 ├── scripts/build.sh              构建 + 组装 .app + 签名 + 校验
 ├── scripts/run.sh                构建后启动
