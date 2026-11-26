@@ -11,6 +11,8 @@ macOS 菜单栏小工具：Mac 和鸿蒙手机连同一个 Wi-Fi，就能用手�
 - 手机页面：文件列表 + 单个下载 + 「打包下载全部」（流式 ZIP，不落临时文件）+ 上传表单。
 - 下载支持 `Range`（拖动进度条、断点续传）；上传流式落盘，单文件上限 4 GB，重名自动加「 2」「 3」。
 - 最近 10 条传输记录（时间、方向、文件名、大小）保存在内存里。
+- 打开 App 即启动 8848 服务，退出 App（面板「退出」或 ⌘Q）即停止服务并释放端口；没有 launchd 守护进程、没有开机自启、没有子进程残留。
+- 应用图标是内置的「⇄ 互传」图（`Resources/AppIcon.icns`，由 `scripts/make_icon.py` 生成，可改色重出）。
 
 ## 构建与安装
 
@@ -25,7 +27,13 @@ open build/HarmonyDrop.app   # 或 bash scripts/run.sh
 构建脚本会先 `killall HarmonyDrop`（避免旧进程占用签名与端口），再优先用
 「Apple Development」证书签名；找不到证书时退回 ad-hoc 签名（`--sign -`），本机自用足够。
 
-安装到「应用程序」：把 `build/HarmonyDrop.app` 拖进 `/Applications` 即可。
+安装到「应用程序」（应用名会显示成「互传台」）：
+
+```bash
+bash scripts/install.sh      # 构建 + 拷到 /Applications/互传台.app + 校验签名
+```
+
+也可以手动把 `build/HarmonyDrop.app` 拷进 `/Applications` 后改名「互传台」。
 首次启动 macOS 会弹「允许查找本地网络设备」，必须点允许，否则手机连不上（面板页脚有同样提示）。
 
 ## 使用
