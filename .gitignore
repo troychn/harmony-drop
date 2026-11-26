@@ -1,0 +1,6 @@
+.build/
+.cache/
+.smoke/
+build/
+.DS_Store
+*.xcodeproj
