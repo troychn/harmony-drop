@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import SwiftUI
 
 // MARK: - 启动参数
@@ -197,6 +198,7 @@ final class AppModel {
     let uploadDirectory: URL
     let port: UInt16
 
+    private let pickerLog = Logger(subsystem: "com.troylc.HarmonyDrop", category: "picker")
     private let session: SessionStore
     private var server: HTTPServer?
     private var ticker: Task<Void, Never>?
@@ -303,18 +305,46 @@ final class AppModel {
         NSWorkspace.shared.open(shareDirectory)
     }
 
-    /// 弹出系统目录选择面板：选哪个文件夹，就分享哪个文件夹（含子文件夹）。
-    func chooseShareFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = false
-        panel.prompt = "用这个文件夹"
-        panel.message = "选择要分享给手机的文件夹，里面的子文件夹也会一起分享。"
-        panel.directoryURL = shareDirectory
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        switchShareDirectory(to: url)
+    /// 目录选择器打开时的记录（配合 log show 排查）。
+    func notePickerOpened() {
+        pickerLog.notice("folder picker opened, current=\(self.shareDirectory.path, privacy: .public)")
+    }
+
+    /// 处理系统文件夹选择器的结果（SwiftUI fileImporter 回调，主线程）。
+    func handlePickedFolder(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else {
+                pickerLog.notice("folder picker returned no url")
+                return
+            }
+            pickerLog.notice("folder picker picked \(url.path, privacy: .public)")
+            switchShareDirectory(to: url)
+        case .failure(let error):
+            pickerLog.error("folder picker failed: \(error.localizedDescription, privacy: .public)")
+            show("没选成文件夹：\(error.localizedDescription)")
+        }
+    }
+
+    /// 兜底入口：用户直接把文件夹路径粘进来（不经过任何系统面板）。
+    func applyTypedPath(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            show("先粘贴一个文件夹路径。")
+            return
+        }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: expanded, isDirectory: &isDirectory) else {
+            show("找不到这个路径：\(expanded)")
+            return
+        }
+        guard isDirectory.boolValue else {
+            show("这是一个文件，不是文件夹。")
+            return
+        }
+        pickerLog.notice("typed path applied \(expanded, privacy: .public)")
+        switchShareDirectory(to: URL(fileURLWithPath: expanded, isDirectory: true))
     }
 
     /// 切换并记住分享目录；token 不变，手机端刷新页面就能看到新文件。
@@ -334,6 +364,7 @@ final class AppModel {
         shareDirectory = target
         UserDefaults.standard.set(target.path, forKey: "sharePath")
         syncFromSession()
+        pickerLog.notice("share directory switched to \(target.path, privacy: .public), files=\(self.files.count)")
         if files.isEmpty {
             show("已切换到「\(target.lastPathComponent)」，但里面没有文件。")
         } else {

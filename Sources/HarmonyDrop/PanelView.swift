@@ -1,11 +1,17 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 主窗口内容：严格按 macOS HIG 组织信息层级
 /// 状态 → 链接与二维码 → 主要操作 → 分享目录 → 最近传输 → 页脚（提示与退出）。
 @MainActor
 struct PanelView: View {
     private let model = AppModel.shared
+    /// 系统文件夹选择器是否在显示；由 fileImporter 以 sheet 方式呈现，不阻塞主线程。
+    @State private var showingFolderPicker = false
+    /// 「输入路径」兜底入口：不依赖系统面板，粘贴一个绝对路径即可切换。
+    @State private var showingPathEntry = false
+    @State private var pathDraft = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,6 +31,13 @@ struct PanelView: View {
             footer
         }
         .frame(minWidth: 420, idealWidth: 440, minHeight: 600, idealHeight: 660)
+        .fileImporter(
+            isPresented: $showingFolderPicker,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            model.handlePickedFolder(result)
+        }
     }
 
     // MARK: - 状态区
@@ -155,9 +168,16 @@ struct PanelView: View {
             sectionHeader("分享目录", systemImage: "folder") {
                 HStack(spacing: 6) {
                     Button("选择文件夹…", systemImage: "folder.badge.plus") {
-                        model.chooseShareFolder()
+                        model.notePickerOpened()
+                        showingFolderPicker = true
                     }
                     .help("换一个要分享给手机的文件夹，子文件夹也会一起分享")
+
+                    Button("输入路径…", systemImage: "keyboard") {
+                        pathDraft = model.shareDirectory.path
+                        showingPathEntry.toggle()
+                    }
+                    .help("直接粘贴文件夹路径，不弹面板")
 
                     Button("刷新", systemImage: "arrow.clockwise") { model.rescan() }
                         .help("重新扫描当前文件夹")
@@ -171,6 +191,17 @@ struct PanelView: View {
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
+
+            if showingPathEntry {
+                HStack(spacing: 6) {
+                    TextField("粘贴文件夹路径，例如 /Users/troylc/Downloads/跑步音乐", text: $pathDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+                        .onSubmit { model.applyTypedPath(pathDraft) }
+                    Button("切换") { model.applyTypedPath(pathDraft) }
+                        .controlSize(.small)
+                }
+            }
 
             if model.files.isEmpty {
                 emptyState(
