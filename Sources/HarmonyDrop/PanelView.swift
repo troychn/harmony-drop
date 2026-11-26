@@ -130,9 +130,10 @@ struct PanelView: View {
             Button {
                 model.openShareFolder()
             } label: {
-                Label("打开文件夹", systemImage: "folder")
+                Label("在访达中显示", systemImage: "folder")
             }
             .buttonStyle(.bordered)
+            .help("在访达里打开当前分享的文件夹")
 
             Button {
                 model.regenerateToken()
@@ -152,8 +153,16 @@ struct PanelView: View {
     private var filesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionHeader("分享目录", systemImage: "folder") {
-                Button("刷新", systemImage: "arrow.clockwise") { model.rescan() }
-                    .controlSize(.small)
+                HStack(spacing: 6) {
+                    Button("选择文件夹…", systemImage: "folder.badge.plus") {
+                        model.chooseShareFolder()
+                    }
+                    .help("换一个要分享给手机的文件夹，子文件夹也会一起分享")
+
+                    Button("刷新", systemImage: "arrow.clockwise") { model.rescan() }
+                        .help("重新扫描当前文件夹")
+                }
+                .controlSize(.small)
             }
 
             Text(model.shareDirectory.path)
@@ -167,7 +176,7 @@ struct PanelView: View {
                 emptyState(
                     systemImage: "tray",
                     title: "文件夹是空的",
-                    detail: "把要分享的文件放进这个文件夹，手机上刷新页面即可看到。"
+                    detail: "把要分享的文件放进这个文件夹，手机上刷新页面即可看到；子文件夹里的文件也会列出来。"
                 )
             } else {
                 VStack(spacing: 4) {
@@ -177,10 +186,11 @@ struct PanelView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .accessibilityHidden(true)
-                            Text(file.name)
+                            Text(file.relativePath)
                                 .font(.callout)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
+                                .help(file.relativePath)
                             Spacer(minLength: 8)
                             Text(Fmt.size(file.size))
                                 .font(.caption)

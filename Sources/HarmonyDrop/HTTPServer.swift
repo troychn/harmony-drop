@@ -347,7 +347,7 @@ final class Router: @unchecked Sendable {
         switch RangeSpec.parse(rangeHeader, size: file.size) {
         case .none, .full:
             headers.append(("Content-Length", "\(file.size)"))
-            session.recordTransfer(direction: .download, fileName: file.name, byteCount: file.size)
+            session.recordTransfer(direction: .download, fileName: file.relativePath, byteCount: file.size)
             return HTTPResponse(
                 status: 200,
                 headers: headers,
@@ -358,7 +358,7 @@ final class Router: @unchecked Sendable {
             headers.append(("Content-Range", "bytes \(start)-\(end)/\(file.size)"))
             headers.append(("Content-Length", "\(length)"))
             if start == 0 {
-                session.recordTransfer(direction: .download, fileName: file.name, byteCount: file.size)
+                session.recordTransfer(direction: .download, fileName: file.relativePath, byteCount: file.size)
             }
             return HTTPResponse(
                 status: 206,
@@ -378,7 +378,7 @@ final class Router: @unchecked Sendable {
             return errorPage(404, "没有可打包的文件", "分享目录里暂时没有文件。")
         }
         let entries = files.map {
-            ZipEntry(name: $0.name, size: $0.size, url: $0.url, modified: $0.modified)
+            ZipEntry(name: $0.relativePath, size: $0.size, url: $0.url, modified: $0.modified)
         }
         do {
             let stream = try ZipStream(entries: entries)
@@ -422,13 +422,16 @@ final class Router: @unchecked Sendable {
         } else {
             rows = files.map { file in
                 """
-                <li><a class="row" href="f/\(file.id)"><span class="name">\(escape(file.name))</span><span class="meta">\(Fmt.size(file.size)) · \(escape(file.kindText))</span><span class="go">下载</span></a></li>
+                <li><a class="row" href="f/\(file.id)"><span class="name">\(escape(file.relativePath))</span><span class="meta">\(Fmt.size(file.size)) · \(escape(file.kindText))</span><span class="go">下载</span></a></li>
                 """
             }.joined(separator: "\n")
         }
         let allButton: String
         if files.isEmpty {
             allButton = "<p class=\"empty\">暂无可下载的文件</p>"
+        } else if total > ZipStream.maxArchiveBytes {
+            // ZIP32 装不下 4GB 以上；别给一个点了必然失败的按钮。
+            allButton = "<p class=\"hint\">共 \(files.count) 个 · \(Fmt.size(total))，超过 4GB，打包会失败，请逐个点开下载。</p>"
         } else {
             allButton = "<a class=\"primary\" href=\"all.zip\">打包下载全部（\(files.count) 个 · \(Fmt.size(total))）</a>"
         }

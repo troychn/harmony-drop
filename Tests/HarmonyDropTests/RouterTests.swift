@@ -134,6 +134,26 @@ struct RouterTests {
         #expect(html.contains("a.bin"))
     }
 
+    @Test("超过 4GB 时不显示必然失败的打包按钮")
+    func zipOverLimit() {
+        let files = [
+            SharedFile(
+                id: "1", name: "a.mp3", relativePath: "185/a.mp3",
+                size: 3 * 1024 * 1024 * 1024, kind: "mp3", modified: Date(),
+                url: URL(fileURLWithPath: "/tmp/a.mp3")
+            ),
+            SharedFile(
+                id: "2", name: "b.mp3", relativePath: "190/b.mp3",
+                size: 2 * 1024 * 1024 * 1024, kind: "mp3", modified: Date(),
+                url: URL(fileURLWithPath: "/tmp/b.mp3")
+            ),
+        ]
+        let html = Router.pageHTML(files: files)
+        #expect(!html.contains("href=\"all.zip\""))
+        #expect(html.contains("超过 4GB"))
+        #expect(html.contains("185/a.mp3"))
+    }
+
     @Test("缺少尾斜杠时 302 补斜杠")
     func redirectSlash() throws {
         let fixture = try makeFixture()

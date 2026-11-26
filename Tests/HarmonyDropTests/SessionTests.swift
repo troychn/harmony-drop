@@ -75,4 +75,43 @@ struct SessionTests {
         #expect(files[0].id == SessionStore.fileID(for: "a.mp3"))
         #expect(files.allSatisfy { $0.size == 1 })
     }
+
+    @Test("子文件夹里的文件也会被扫描，路径相对分享目录")
+    func scanNested() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let deep = dir.appendingPathComponent("185/40分钟版", isDirectory: true)
+        try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
+        try Data([0x1]).write(to: deep.appendingPathComponent("a.mp3"))
+        try Data([0x2, 0x3]).write(to: dir.appendingPathComponent("b.mp3"))
+
+        let files = try SessionStore.scan(directory: dir)
+        #expect(files.map(\.relativePath) == ["185/40分钟版/a.mp3", "b.mp3"])
+        #expect(files.first?.name == "a.mp3")
+        #expect(files.first?.id == SessionStore.fileID(for: "185/40分钟版/a.mp3"))
+        #expect(files.last?.size == 2)
+    }
+
+    @Test("切换分享目录：token 不变，文件列表立刻更新")
+    func switchShareDirectory() throws {
+        let first = try makeTempDirectory()
+        let second = try makeTempDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: first)
+            try? FileManager.default.removeItem(at: second)
+        }
+        try Data([0x1]).write(to: first.appendingPathComponent("a.mp3"))
+        try Data([0x2]).write(to: second.appendingPathComponent("b.mp3"))
+
+        let store = SessionStore(shareDirectory: first)
+        try store.refreshFiles(force: true)
+        let token = store.currentToken()
+        #expect(store.filesSnapshot().map(\.name) == ["a.mp3"])
+
+        try store.setShareDirectory(second)
+        #expect(store.filesSnapshot().map(\.name) == ["b.mp3"])
+        #expect(store.currentToken() == token)
+        #expect(store.shareDirectory.path == second.path)
+        #expect(store.authorize(token))
+    }
 }

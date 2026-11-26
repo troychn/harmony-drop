@@ -193,7 +193,7 @@ final class AppModel {
     private(set) var notice: String?
     private(set) var expiredAt: Date?
 
-    let shareDirectory: URL
+    private(set) var shareDirectory: URL
     let uploadDirectory: URL
     let port: UInt16
 
@@ -204,15 +204,20 @@ final class AppModel {
 
     private init() {
         let defaults = UserDefaults.standard
-        let path = defaults.string(forKey: "sharePath") ?? AppPaths.defaultSharePath
+        // 命令行 --share-path 只影响本次运行（便于验证），面板里选的目录才会被记住。
+        let path = LaunchOptions.current.sharePath
+            ?? defaults.string(forKey: "sharePath")
+            ?? AppPaths.defaultSharePath
         let configured = defaults.object(forKey: "port") as? Int ?? Int(AppPaths.defaultPort)
         let resolvedPort = (1...65535).contains(configured) ? UInt16(configured) : AppPaths.defaultPort
 
-        shareDirectory = URL(fileURLWithPath: path, isDirectory: true)
+        let initialShare = URL(fileURLWithPath: path, isDirectory: true)
+        shareDirectory = initialShare
         uploadDirectory = AppPaths.uploadDirectory
         port = resolvedPort
-        session = SessionStore(shareDirectory: shareDirectory)
-        token = session.currentToken()
+        let store = SessionStore(shareDirectory: initialShare)
+        session = store
+        token = store.currentToken()
     }
 
     // MARK: 生命周期
@@ -296,6 +301,44 @@ final class AppModel {
     func openShareFolder() {
         try? FileManager.default.createDirectory(at: shareDirectory, withIntermediateDirectories: true)
         NSWorkspace.shared.open(shareDirectory)
+    }
+
+    /// 弹出系统目录选择面板：选哪个文件夹，就分享哪个文件夹（含子文件夹）。
+    func chooseShareFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.prompt = "用这个文件夹"
+        panel.message = "选择要分享给手机的文件夹，里面的子文件夹也会一起分享。"
+        panel.directoryURL = shareDirectory
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        switchShareDirectory(to: url)
+    }
+
+    /// 切换并记住分享目录；token 不变，手机端刷新页面就能看到新文件。
+    func switchShareDirectory(to url: URL) {
+        let target = url.standardizedFileURL
+        guard target != shareDirectory.standardizedFileURL else {
+            rescan()
+            show("还是这个文件夹，已重新扫描。")
+            return
+        }
+        do {
+            try session.setShareDirectory(target)
+        } catch {
+            show("这个文件夹读不了：\(error.localizedDescription)")
+            return
+        }
+        shareDirectory = target
+        UserDefaults.standard.set(target.path, forKey: "sharePath")
+        syncFromSession()
+        if files.isEmpty {
+            show("已切换到「\(target.lastPathComponent)」，但里面没有文件。")
+        } else {
+            show("已切换到「\(target.lastPathComponent)」，共 \(files.count) 个文件。")
+        }
     }
 
     func openUploadFolder() {

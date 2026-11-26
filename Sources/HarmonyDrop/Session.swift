@@ -2,10 +2,13 @@ import Foundation
 
 // MARK: - 展示与共享模型
 
-/// 分享目录里的一个文件（快照，id 由文件名稳定推导，刷新后不变）。
+/// 分享目录里的一个文件（快照，id 由相对路径稳定推导，刷新后不变）。
 struct SharedFile: Sendable, Equatable {
     let id: String
+    /// 文件名本身（下载时写进 Content-Disposition）。
     let name: String
+    /// 相对分享目录的路径，子文件夹里的文件形如 "185/40分钟版/x.mp3"；打包与界面展示都用它。
+    let relativePath: String
     let size: Int64
     let kind: String
     let modified: Date
@@ -15,14 +18,15 @@ struct SharedFile: Sendable, Equatable {
     var kindText: String { kind.isEmpty ? "文件" : kind.uppercased() }
 }
 
-// 只把手机需要的字段编码进 JSON，不暴露磁盘路径。
+// 只把手机需要的字段编码进 JSON，不暴露磁盘绝对路径。
 extension SharedFile: Encodable {
-    private enum CodingKeys: String, CodingKey { case id, name, size, kind }
+    private enum CodingKeys: String, CodingKey { case id, name, path, size, kind }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
         try c.encode(name, forKey: .name)
+        try c.encode(relativePath, forKey: .path)
         try c.encode(size, forKey: .size)
         try c.encode(kind, forKey: .kind)
     }
@@ -119,7 +123,8 @@ enum TokenGenerator {
 final class SessionStore: @unchecked Sendable {
     static let ttl: TimeInterval = 30 * 60
 
-    let shareDirectory: URL
+    /// 当前分享目录；可运行时切换，读写都在 lock 内。
+    private var directory: URL
     private let lock = NSLock()
     private let clock: @Sendable () -> Date
     private let ttl: TimeInterval
@@ -137,12 +142,28 @@ final class SessionStore: @unchecked Sendable {
         ttl: TimeInterval = SessionStore.ttl,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
-        self.shareDirectory = shareDirectory
+        self.directory = shareDirectory
         self.ttl = ttl
         self.clock = clock
         self.token = TokenGenerator.make()
         self.lastAccess = clock()
         self.lastRefresh = .distantPast
+    }
+
+    /// 当前分享目录。
+    var shareDirectory: URL {
+        lock.lock()
+        defer { lock.unlock() }
+        return directory
+    }
+
+    /// 运行时切换分享目录：立刻重新扫描，token 保持不变（手机端不用重新扫码）。
+    func setShareDirectory(_ url: URL) throws {
+        lock.lock()
+        directory = url
+        lastRefresh = .distantPast
+        lock.unlock()
+        try refreshFiles(force: true)
     }
 
     // MARK: token
@@ -208,7 +229,7 @@ final class SessionStore: @unchecked Sendable {
         lastRefresh = now
         lock.unlock()
 
-        let scanned = try Self.scan(directory: shareDirectory)
+        let scanned = try Self.scan(directory: shareDirectory)   // shareDirectory 自带加锁
         lock.lock()
         files = scanned
         lock.unlock()
@@ -265,32 +286,58 @@ final class SessionStore: @unchecked Sendable {
 
     // MARK: 扫描实现
 
+    /// 单个目录最多收这么多文件，防止误选家目录把内存打满。
+    static let maxScanFiles = 3000
+
+    /// 递归扫描分享目录（含所有子文件夹）；跳过隐藏文件与 .app 之类的包内容。
     static func scan(directory: URL) throws -> [SharedFile] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
-        let urls = try FileManager.default.contentsOfDirectory(
+        let manager = FileManager.default
+        let basePath = directory.standardizedFileURL.path
+        guard let enumerator = manager.enumerator(
             at: directory,
             includingPropertiesForKeys: keys,
-            options: [.skipsHiddenFiles]
-        )
+            options: [.skipsHiddenFiles, .skipsPackageDescendants],
+            errorHandler: { _, _ in true }      // 单个子目录读不了就跳过，不影响其它文件
+        ) else { return [] }
+
         var scanned: [SharedFile] = []
         var usedIDs = Set<String>()
-        for url in urls {
+        for case let url as URL in enumerator {
+            if scanned.count >= maxScanFiles { break }
             guard let values = try? url.resourceValues(forKeys: Set(keys)),
                   values.isRegularFile == true else { continue }
-            let name = url.lastPathComponent
+            let relative = Self.relativePath(of: url, basePath: basePath)
             let size = Int64(values.fileSize ?? 0)
             let modified = values.contentModificationDate ?? Date()
             let kind = url.pathExtension.lowercased()
-            var id = fileID(for: name)
+            var id = fileID(for: relative)
             var suffix = 1
             while usedIDs.contains(id) {   // 哈希碰撞（极罕见）时加后缀
-                id = fileID(for: name) + "-\(suffix)"
+                id = fileID(for: relative) + "-\(suffix)"
                 suffix += 1
             }
             usedIDs.insert(id)
-            scanned.append(SharedFile(id: id, name: name, size: size, kind: kind, modified: modified, url: url))
+            scanned.append(SharedFile(
+                id: id,
+                name: url.lastPathComponent,
+                relativePath: relative,
+                size: size,
+                kind: kind,
+                modified: modified,
+                url: url
+            ))
         }
-        return scanned.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return scanned.sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
+    }
+
+    /// 把绝对路径裁成相对分享目录的路径，例如 "185/40分钟版/a.mp3"。
+    static func relativePath(of url: URL, basePath: String) -> String {
+        let full = url.standardizedFileURL.path
+        if full.hasPrefix(basePath + "/") {
+            return String(full.dropFirst(basePath.count + 1))
+        }
+        return url.lastPathComponent
     }
 
     /// FNV-1a 64：把文件名映射成 16 位十六进制 id，刷新后保持稳定。
