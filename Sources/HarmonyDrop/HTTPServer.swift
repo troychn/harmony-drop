@@ -143,11 +143,19 @@ enum HTTPBody: Sendable {
     case zip(ZipStream)
 }
 
+/// 传输回调：Router 挂上，HTTPServer 在真正发送字节时调用，进度只认实际发出的量。
+struct TransferHooks: Sendable {
+    let onProgress: @Sendable (Int64) -> Void
+    let onFinish: @Sendable (Bool) -> Void
+}
+
 struct HTTPResponse: Sendable {
     var status: Int
     var headers: [(String, String)]
     var body: HTTPBody
     var close: Bool
+    /// 下载进度与收尾；HEAD 请求不带，避免误记一条「已完成」。
+    var hooks: TransferHooks? = nil
 
     init(status: Int, headers: [(String, String)] = [], body: HTTPBody = .empty, close: Bool = false) {
         self.status = status
@@ -263,13 +271,22 @@ final class Router: @unchecked Sendable {
             guard isRead else { return errorPage(405, "不支持的方法", "打包下载只接受 GET。") }
             return zipResponse()
 
+        case "status":
+            guard isRead else { return errorPage(405, "不支持的方法", "传输状态只接受 GET。") }
+            return statusResponse()
+
         case "up":
             return errorPage(405, "上传请用 POST", "请回到列表页，用底部的「上传到 Mac」表单提交。")
 
         default:
             if route.rest.hasPrefix("f/") {
                 guard isRead else { return errorPage(405, "不支持的方法", "下载只接受 GET。") }
-                return fileResponse(id: String(route.rest.dropFirst(2)), rangeHeader: request.headers["range"])
+                return fileResponse(
+                    id: String(route.rest.dropFirst(2)),
+                    rangeHeader: request.headers["range"],
+                    ifRange: request.headers["if-range"],
+                    method: request.method
+                )
             }
             return notFoundPage()
         }
@@ -334,41 +351,74 @@ final class Router: @unchecked Sendable {
 
     // MARK: 下载
 
-    private func fileResponse(id: String, rangeHeader: String?) -> HTTPResponse {
+    private func fileResponse(id: String, rangeHeader: String?, ifRange: String?, method: String) -> HTTPResponse {
         guard let file = session.file(id: id) else {
             return errorPage(404, "文件不见了", "它可能已被移动或删除，请返回列表刷新。")
         }
+        let etag = Self.etag(for: file)
         var headers: [(String, String)] = [
             ("Content-Type", Self.mimeType(for: file.kind)),
             ("Accept-Ranges", "bytes"),
             ("Content-Disposition", Self.contentDisposition(file.name)),
             ("Cache-Control", "no-store"),
+            ("ETag", etag),
+            ("Last-Modified", Self.httpDate(file.modified)),
         ]
-        switch RangeSpec.parse(rangeHeader, size: file.size) {
+        // 浏览器续传会带 If-Range：文件没变才认 Range；变过就整份重发，免得拼出坏文件。
+        var effectiveRange = rangeHeader
+        if let ifRange, !ifRange.isEmpty, !Self.ifRangeMatches(ifRange, etag: etag, modified: file.modified) {
+            effectiveRange = nil
+        }
+        let isHead = method == "HEAD"
+        switch RangeSpec.parse(effectiveRange, size: file.size) {
         case .none, .full:
             headers.append(("Content-Length", "\(file.size)"))
-            session.recordTransfer(direction: .download, fileName: file.relativePath, byteCount: file.size)
-            return HTTPResponse(
+            var response = HTTPResponse(
                 status: 200,
                 headers: headers,
                 body: .file(FileBody(url: file.url, offset: 0, length: file.size))
             )
+            if !isHead {
+                response.hooks = downloadHooks(file: file, start: 0, length: file.size)
+            }
+            return response
         case .satisfiable(let start, let end):
             let length = end - start + 1
             headers.append(("Content-Range", "bytes \(start)-\(end)/\(file.size)"))
             headers.append(("Content-Length", "\(length)"))
-            if start == 0 {
-                session.recordTransfer(direction: .download, fileName: file.relativePath, byteCount: file.size)
-            }
-            return HTTPResponse(
+            var response = HTTPResponse(
                 status: 206,
                 headers: headers,
                 body: .file(FileBody(url: file.url, offset: start, length: length))
             )
+            if !isHead {
+                response.hooks = downloadHooks(file: file, start: start, length: length)
+            }
+            return response
         case .unsatisfiable:
             headers.append(("Content-Range", "bytes */\(file.size)"))
             return errorPage(416, "请求范围无效", "文件大小 \(Fmt.size(file.size))，请刷新页面后重试。", headers: headers)
         }
+    }
+
+    /// 把这次下载挂到「最近传输」上：续传的起点算进进度，发到文件末尾才算完成。
+    private func downloadHooks(file: SharedFile, start: Int64, length: Int64) -> TransferHooks {
+        let id = session.beginTransfer(
+            direction: .download,
+            fileName: file.relativePath,
+            byteCount: file.size,
+            fileID: file.id,
+            startingAt: start
+        )
+        let reachesEnd = start + length >= file.size
+        return TransferHooks(
+            onProgress: { [session] sent in
+                session.updateTransferProgress(id: id, sent: start + sent)
+            },
+            onFinish: { [session] ok in
+                session.finishTransfer(id: id, completed: ok && reachesEnd)
+            }
+        )
     }
 
     private func zipResponse() -> HTTPResponse {
@@ -382,23 +432,107 @@ final class Router: @unchecked Sendable {
         }
         do {
             let stream = try ZipStream(entries: entries)
-            let name = "互传台-全部文件.zip"
-            session.recordTransfer(direction: .download, fileName: name, byteCount: stream.totalSize)
-            return HTTPResponse(
+            let downloadName = "全部文件打包"
+            let id = session.beginTransfer(
+                direction: .download,
+                fileName: downloadName,
+                byteCount: stream.totalSize,
+                fileID: "bundle",
+                isBundle: true,
+                itemCount: files.count
+            )
+            var response = HTTPResponse(
                 status: 200,
                 headers: [
                     ("Content-Type", "application/zip"),
-                    ("Content-Disposition", Self.contentDisposition(name)),
+                    ("Content-Disposition", Self.contentDisposition("互传台-全部文件.zip")),
                     ("Content-Length", "\(stream.totalSize)"),
                     ("Cache-Control", "no-store"),
                 ],
                 body: .zip(stream)
             )
+            response.hooks = TransferHooks(
+                onProgress: { [session] sent in
+                    session.updateTransferProgress(id: id, sent: sent)
+                },
+                onFinish: { [session] ok in
+                    session.finishTransfer(id: id, completed: ok)
+                }
+            )
+            return response
         } catch ZipError.tooLarge {
             return errorPage(413, "打包后超过 4GB", "ZIP32 装不下，请改用单个文件下载。")
         } catch {
             return errorPage(500, "打包失败", "读取分享目录时出错，请确认文件还在。")
         }
+    }
+
+    // MARK: 传输状态（手机页面轮询用）
+
+    private struct StatusItem: Encodable {
+        let file: String?
+        let name: String
+        let status: String
+        let sent: Int64
+        let total: Int64
+        let bundle: Bool
+        let items: Int?
+    }
+
+    private struct StatusPayload: Encodable {
+        let transfers: [StatusItem]
+    }
+
+    private func statusResponse() -> HTTPResponse {
+        let items = session.recentTransfers().map { record in
+            StatusItem(
+                file: record.fileID,
+                name: record.fileName,
+                status: record.status.rawValue,
+                sent: record.sentBytes,
+                total: record.byteCount,
+                bundle: record.isBundle,
+                items: record.itemCount
+            )
+        }
+        do {
+            let data = try JSONEncoder().encode(StatusPayload(transfers: items))
+            return .json(200, data)
+        } catch {
+            return .json(200, Data("{\"transfers\":[]}".utf8))
+        }
+    }
+
+    // MARK: 缓存校验
+
+    /// 文件身份 + 大小 + 修改时间，变了就换 ETag。
+    static func etag(for file: SharedFile) -> String {
+        "\"\(file.id)-\(file.size)-\(Int(file.modified.timeIntervalSince1970))\""
+    }
+
+    static func httpDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return formatter.string(from: date)
+    }
+
+    /// If-Range 可以是 ETag，也可以是 HTTP 日期；都不匹配就必须整份重发。
+    static func ifRangeMatches(_ header: String, etag: String, modified: Date) -> Bool {
+        let value = header.trimmingCharacters(in: .whitespaces)
+        if value.hasPrefix("\"") {
+            return value == etag
+        }
+        if value.lowercased().hasPrefix("w/") {
+            return String(value.dropFirst(2)) == etag
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        guard let date = formatter.date(from: value) else { return false }
+        return abs(date.timeIntervalSince(modified)) < 1
     }
 
     // MARK: 路径
@@ -422,7 +556,7 @@ final class Router: @unchecked Sendable {
         } else {
             rows = files.map { file in
                 """
-                <li><a class="row" href="f/\(file.id)"><span class="name">\(escape(file.relativePath))</span><span class="meta">\(Fmt.size(file.size)) · \(escape(file.kindText))</span><span class="go">下载</span></a></li>
+                <li data-file="\(file.id)"><a class="row" href="f/\(file.id)"><span class="name">\(escape(file.relativePath))</span><span class="meta">\(Fmt.size(file.size)) · \(escape(file.kindText))</span><span class="go">下载</span></a><div class="prog" hidden><div class="bar"></div></div></li>
                 """
             }.joined(separator: "\n")
         }
@@ -446,6 +580,7 @@ final class Router: @unchecked Sendable {
           <header><h1>互传台</h1><p class="sub">Mac ↔ 手机 · 同一 Wi-Fi 下直传</p></header>
           \(allButton)
           <ul class="files">\(rows)</ul>
+          <p class="hint">下载中和已下载完都会在下面每一行实时显示；中断后重新点同一个文件会从断点接着传。打包下载只是临时合成一个 zip，不会在 Mac 上留下文件。</p>
           <form class="upload" action="up" method="post" enctype="multipart/form-data">
             <h2>上传到 Mac</h2>
             <input type="file" name="file" multiple required>
@@ -453,7 +588,59 @@ final class Router: @unchecked Sendable {
             <p class="hint">单个文件最大 4GB，保存在 Mac 的「下载 › 互传台 › 来自手机」。</p>
           </form>
           <footer>链接 30 分钟无访问会自动失效，届时请在 Mac 面板重新扫码。</footer>
-        </main></body></html>
+        </main>
+        <div id="toast" role="status" aria-live="polite"></div>
+        <script>
+        (function () {
+          var last = {};
+          var primed = false;
+          var toastTimer = null;
+          function toast(text) {
+            var el = document.getElementById('toast');
+            if (!el) return;
+            el.textContent = text;
+            el.classList.add('show');
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(function () { el.classList.remove('show'); }, 4000);
+          }
+          function poll() {
+            fetch('status', { cache: 'no-store' }).then(function (r) {
+              return r.ok ? r.json() : null;
+            }).then(function (data) {
+              if (!data || !data.transfers) return;
+              var byFile = {};
+              data.transfers.forEach(function (t) { if (t.file) byFile[t.file] = t; });
+              document.querySelectorAll('li[data-file]').forEach(function (li) {
+                var t = byFile[li.getAttribute('data-file')];
+                if (!t) return;
+                var go = li.querySelector('.go');
+                var bar = li.querySelector('.bar');
+                var wrap = li.querySelector('.prog');
+                var pct = t.total > 0 ? Math.min(100, Math.round(t.sent * 100 / t.total)) : 0;
+                if (t.status === 'running') {
+                  wrap.hidden = false;
+                  bar.style.width = pct + '%';
+                  go.textContent = '下载中 ' + pct + '%';
+                  li.classList.remove('done');
+                } else if (t.status === 'completed') {
+                  wrap.hidden = false;
+                  bar.style.width = '100%';
+                  go.textContent = '已下载 ✓';
+                  li.classList.add('done');
+                  if (primed && last[t.file] !== 'completed') toast('已下载完：' + t.name);
+                } else {
+                  go.textContent = '可续传';
+                }
+                last[t.file] = t.status;
+              });
+              primed = true;
+            }).catch(function () {});
+          }
+          poll();
+          setInterval(poll, 1000);
+        })();
+        </script>
+        </body></html>
         """
     }
 
@@ -485,6 +672,12 @@ final class Router: @unchecked Sendable {
     .files li+li{border-top:1px solid #ececee}
     .files .row{display:flex;align-items:center;gap:10px;padding:13px 14px;text-decoration:none;color:inherit}
     .files .row:active{background:#f0f0f2}
+    .files li.done .go{color:#34c759}
+    .prog{height:3px;margin:-3px 14px 11px;border-radius:2px;background:#ececee;overflow:hidden}
+    .prog[hidden]{display:none}
+    .bar{height:100%;width:0;background:#0071e3;transition:width .3s linear}
+    #toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,16px);max-width:calc(100% - 40px);padding:12px 18px;border-radius:12px;background:rgba(28,28,30,.92);color:#fff;font-size:15px;opacity:0;pointer-events:none;transition:opacity .25s ease,transform .25s ease;z-index:9}
+    #toast.show{opacity:1;transform:translate(-50%,0)}
     .name{flex:1;min-width:0;overflow-wrap:anywhere}
     .meta{color:#86868b;font-size:12px;white-space:nowrap}
     .go{color:#0071e3;font-size:14px;white-space:nowrap}
@@ -502,6 +695,8 @@ final class Router: @unchecked Sendable {
       .files li+li{border-color:#2c2c2e}
       .sub,.hint,footer,.meta,.empty{color:#98989d}
       .card p{color:#d1d1d6}
+      .prog{background:#2c2c2e}
+      #toast{background:rgba(58,58,60,.96)}
     }
     """
 
@@ -580,11 +775,19 @@ final class Router: @unchecked Sendable {
 private final class FilePump: @unchecked Sendable {
     private let connection: NWConnection
     private let handle: FileHandle
+    private let progress: (@Sendable (Int64) -> Void)?
     private let completion: @Sendable (Bool) -> Void
     private var remaining: Int64
+    /// 本次响应已经发出去的字节数（累计值，进度条要的就是它）。
+    private var sent: Int64 = 0
     private var stopped = false
 
-    init?(file: FileBody, connection: NWConnection, completion: @escaping @Sendable (Bool) -> Void) {
+    init?(
+        file: FileBody,
+        connection: NWConnection,
+        progress: (@Sendable (Int64) -> Void)?,
+        completion: @escaping @Sendable (Bool) -> Void
+    ) {
         guard let handle = try? FileHandle(forReadingFrom: file.url) else { return nil }
         do {
             try handle.seek(toOffset: UInt64(max(0, file.offset)))
@@ -595,6 +798,7 @@ private final class FilePump: @unchecked Sendable {
         self.connection = connection
         self.handle = handle
         self.remaining = max(0, file.length)
+        self.progress = progress
         self.completion = completion
     }
 
@@ -631,6 +835,8 @@ private final class FilePump: @unchecked Sendable {
                 completion(false)
                 return
             }
+            sent += Int64(chunk.count)
+            progress?(sent)
             pump()
         })
     }
@@ -640,12 +846,21 @@ private final class FilePump: @unchecked Sendable {
 private final class ZipPump: @unchecked Sendable {
     private let connection: NWConnection
     private let stream: ZipStream
+    private let progress: (@Sendable (Int64) -> Void)?
     private let completion: @Sendable (Bool) -> Void
+    /// 已经发出去的字节数（累计值）。
+    private var sent: Int64 = 0
     private var stopped = false
 
-    init(stream: ZipStream, connection: NWConnection, completion: @escaping @Sendable (Bool) -> Void) {
+    init(
+        stream: ZipStream,
+        connection: NWConnection,
+        progress: (@Sendable (Int64) -> Void)?,
+        completion: @escaping @Sendable (Bool) -> Void
+    ) {
         self.connection = connection
         self.stream = stream
+        self.progress = progress
         self.completion = completion
     }
 
@@ -674,6 +889,8 @@ private final class ZipPump: @unchecked Sendable {
                 completion(false)
                 return
             }
+            sent += Int64(chunk.count)
+            progress?(sent)
             pump()
         })
     }
@@ -1060,8 +1277,10 @@ final class HTTPServer: @unchecked Sendable {
             })
         case .file(let file):
             let sendBody = !headOnly && file.length > 0
+            let hooks = response.hooks
             connection.conn.send(content: headData, completion: .contentProcessed { error in
                 guard error == nil else {
+                    hooks?.onFinish(false)
                     completion(false)
                     return
                 }
@@ -1069,15 +1288,26 @@ final class HTTPServer: @unchecked Sendable {
                     completion(true)
                     return
                 }
-                guard let pump = FilePump(file: file, connection: connection.conn, completion: completion) else {
+                guard let pump = FilePump(
+                    file: file,
+                    connection: connection.conn,
+                    progress: hooks?.onProgress,
+                    completion: { ok in
+                        hooks?.onFinish(ok)
+                        completion(ok)
+                    }
+                ) else {
+                    hooks?.onFinish(false)
                     completion(false)
                     return
                 }
                 pump.start()
             })
         case .zip(let stream):
+            let hooks = response.hooks
             connection.conn.send(content: headData, completion: .contentProcessed { error in
                 guard error == nil else {
+                    hooks?.onFinish(false)
                     completion(false)
                     return
                 }
@@ -1085,7 +1315,15 @@ final class HTTPServer: @unchecked Sendable {
                     completion(true)
                     return
                 }
-                ZipPump(stream: stream, connection: connection.conn, completion: completion).start()
+                ZipPump(
+                    stream: stream,
+                    connection: connection.conn,
+                    progress: hooks?.onProgress,
+                    completion: { ok in
+                        hooks?.onFinish(ok)
+                        completion(ok)
+                    }
+                ).start()
             })
         }
     }

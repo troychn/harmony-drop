@@ -90,6 +90,64 @@ struct RouterTests {
         }
     }
 
+    @Test("If-Range 命中走 206，不命中整份重发")
+    func ifRange() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let token = fixture.store.currentToken()
+        let id = try #require(fixture.store.filesSnapshot().first?.id)
+
+        let probe = fixture.router.respond(to: try request("GET /t/\(token)/f/\(id) HTTP/1.1"))
+        let etag = try #require(probe.headers.first { $0.0 == "ETag" }?.1)
+        #expect(probe.headers.contains { $0.0 == "Accept-Ranges" && $0.1 == "bytes" })
+        #expect(probe.headers.contains { $0.0 == "Last-Modified" })
+
+        let hit = fixture.router.respond(
+            to: try request("GET /t/\(token)/f/\(id) HTTP/1.1\r\nRange: bytes=10-19\r\nIf-Range: \(etag)")
+        )
+        #expect(hit.status == 206)
+
+        let miss = fixture.router.respond(
+            to: try request("GET /t/\(token)/f/\(id) HTTP/1.1\r\nRange: bytes=10-19\r\nIf-Range: \"stale-etag\"")
+        )
+        #expect(miss.status == 200)
+        #expect(miss.headers.contains { $0.0 == "Content-Length" && $0.1 == "1000" })
+        if case .file(let file) = miss.body {
+            #expect(file.offset == 0)
+            #expect(file.length == 1000)
+        } else {
+            Issue.record("应整份返回文件流")
+        }
+    }
+
+    @Test("status 返回每个文件的传输状态")
+    func statusJSON() throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let token = fixture.store.currentToken()
+        let id = try #require(fixture.store.filesSnapshot().first?.id)
+        let begin = fixture.store.beginTransfer(
+            direction: .download, fileName: "a.bin", byteCount: 1000, fileID: id
+        )
+        fixture.store.updateTransferProgress(id: begin, sent: 250)
+
+        let response = fixture.router.respond(to: try request("GET /t/\(token)/status HTTP/1.1"))
+        #expect(response.status == 200)
+        #expect(response.headers.contains { $0.0 == "Content-Type" && $0.1.contains("application/json") })
+        guard case .data(let body) = response.body else {
+            Issue.record("status 应为内存响应")
+            return
+        }
+        let payload = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let transfers = try #require(payload["transfers"] as? [[String: Any]])
+        let item = try #require(transfers.first { $0["file"] as? String == id })
+        #expect(item["status"] as? String == "running")
+        #expect(item["sent"] as? Int64 == 250)
+        #expect(item["total"] as? Int64 == 1000)
+        #expect(item["name"] as? String == "a.bin")
+        #expect(item["bundle"] as? Bool == false)
+    }
+
     @Test("越界 Range 返回 416")
     func rangeUnsatisfiable() throws {
         let fixture = try makeFixture()
@@ -132,6 +190,8 @@ struct RouterTests {
         #expect(html.contains("上传到 Mac"))
         #expect(html.contains("viewport"))
         #expect(html.contains("a.bin"))
+        #expect(html.contains("data-file="))
+        #expect(html.contains("fetch('status'"))
     }
 
     @Test("超过 4GB 时不显示必然失败的打包按钮")

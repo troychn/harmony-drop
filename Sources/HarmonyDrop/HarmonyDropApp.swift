@@ -12,6 +12,8 @@ struct LaunchOptions {
     var port: UInt16?
     /// 自检用：启动 N 秒后自动关窗，验证「关窗即退出、端口释放」。
     var closeAfter: Double?
+    /// 自检用：强制 light / dark 外观截图，不碰系统偏好。
+    var appearance: String?
 
     /// 进程内只解析一次，AppDelegate 与入口共用。
     static let current = LaunchOptions(arguments: CommandLine.arguments)
@@ -40,6 +42,11 @@ struct LaunchOptions {
             case "--close-after":
                 if index + 1 < arguments.count {
                     closeAfter = Double(arguments[index + 1])
+                    index += 1
+                }
+            case "--appearance":
+                if index + 1 < arguments.count {
+                    appearance = arguments[index + 1]
                     index += 1
                 }
             default:
@@ -131,8 +138,21 @@ struct HarmonyDropApp: App {
         Window("互传台", id: "main") {
             PanelView()
         }
-        .defaultSize(width: 440, height: 660)
+        .defaultSize(width: 780, height: 580)
         .defaultPosition(.center)
+        .windowToolbarStyle(.unified)
+        .windowResizability(.contentMinSize)
+        .commands {
+            // 与菜单栏一致的入口：⌘R 换链接，⇧⌘O 在访达里看当前分享目录。
+            CommandGroup(after: .newItem) {
+                Divider()
+                Button("重新生成链接") { AppModel.shared.regenerateToken() }
+                    .keyboardShortcut("r", modifiers: .command)
+                Button("在访达中显示分享文件夹") { AppModel.shared.openShareFolder() }
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+                Button("打开接收文件夹") { AppModel.shared.openUploadFolder() }
+            }
+        }
     }
 }
 
@@ -142,6 +162,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             NSApp.setActivationPolicy(.regular)
             NSApp.activate(ignoringOtherApps: true)
+            // 自检用：强制浅色/深色外观截图，不碰系统偏好。平时不设，跟随系统。
+            let appearance = LaunchOptions.current.appearance
+                ?? ProcessInfo.processInfo.environment["HARMONYDROP_APPEARANCE"]
+            let forced: NSAppearance? = switch appearance?.lowercased() {
+            case "light": NSAppearance(named: .aqua)
+            case "dark": NSAppearance(named: .darkAqua)
+            default: nil
+            }
+            if let forced {
+                NSApp.appearance = forced
+                for window in NSApp.windows { window.appearance = forced }
+                // SwiftUI 建窗比 didFinishLaunching 晚一拍，再补一次。
+                DispatchQueue.main.async {
+                    NSApp.appearance = forced
+                    for window in NSApp.windows { window.appearance = forced }
+                }
+            }
             AppModel.shared.start()
 
             if let seconds = LaunchOptions.current.closeAfter {
@@ -253,11 +290,17 @@ final class AppModel {
 
         ticker?.cancel()
         ticker = Task { [weak self] in
+            var beat = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: .milliseconds(500))
                 guard let self else { return }
                 if Task.isCancelled { return }
-                self.tick()
+                beat += 1
+                if beat % 8 == 0 {
+                    self.tick()
+                } else {
+                    self.polishTransfers()
+                }
             }
         }
     }
@@ -383,6 +426,11 @@ final class AppModel {
     }
 
     // MARK: 内部
+
+    /// 每 0.5 秒只刷新传输行，让进度条连续走；扫目录仍按 4 秒一次，别把磁盘扫穿。
+    private func polishTransfers() {
+        transfers = session.recentTransfers()
+    }
 
     private func tick() {
         let rotated = session.ensureValid()

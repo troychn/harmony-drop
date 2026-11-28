@@ -44,13 +44,47 @@ enum TransferDirection: String, Sendable {
     }
 }
 
+/// 传输状态：进行中 / 完成 / 中断（还能续传）。
+enum TransferStatus: String, Sendable {
+    case running
+    case completed
+    case interrupted
+}
+
 /// 一条「最近传输」记录，只存内存。
+/// 同一个文件只保留一条，重试或续传都更新这一行，不再刷出一堆重复记录。
 struct TransferRecord: Identifiable, Sendable, Equatable {
     let id: UUID
-    let date: Date
+    var date: Date
     let direction: TransferDirection
-    let fileName: String
-    let byteCount: Int64
+    var fileName: String
+    var byteCount: Int64
+    var sentBytes: Int64
+    var status: TransferStatus
+    /// 打包下载（all.zip）产生的记录，不是磁盘上的真实文件。
+    var isBundle: Bool
+    var itemCount: Int?
+    /// 下载目标文件的 id；打包下载与上传为 nil。手机页面靠它把进度贴到对应行。
+    var fileID: String?
+    /// 收到多少次 start > 0 的断点续传请求。
+    var resumeCount: Int
+
+    /// 0…1，进度条直接用。
+    var fraction: Double {
+        guard byteCount > 0 else { return status == .completed ? 1 : 0 }
+        return min(1, max(0, Double(sentBytes) / Double(byteCount)))
+    }
+
+    var statusText: String {
+        switch status {
+        case .running:
+            "\(direction.label)中 \(Int((fraction * 100).rounded()))%"
+        case .completed:
+            "\(direction.label)完成"
+        case .interrupted:
+            "已中断 · 可续传"
+        }
+    }
 }
 
 /// 面板一次性读取的会话快照。
@@ -250,18 +284,96 @@ final class SessionStore: @unchecked Sendable {
 
     // MARK: 传输记录
 
-    func recordTransfer(direction: TransferDirection, fileName: String, byteCount: Int64) {
+    /// 同一个文件（打包下载按整包算）只保留一行，靠它去重。
+    private static func transferKey(direction: TransferDirection, fileID: String?, fileName: String) -> String {
+        let identity = fileID ?? ("name:" + fileName)
+        return direction.rawValue + "|" + identity
+    }
+
+    /// 开始一次下载/上传，返回记录 id；随后的进度和完成都写到这一行上。
+    /// - Parameter start: Range 起点，> 0 表示这是断点续传。
+    @discardableResult
+    func beginTransfer(
+        direction: TransferDirection,
+        fileName: String,
+        byteCount: Int64,
+        fileID: String? = nil,
+        isBundle: Bool = false,
+        itemCount: Int? = nil,
+        startingAt start: Int64 = 0
+    ) -> UUID {
+        let key = Self.transferKey(direction: direction, fileID: fileID, fileName: fileName)
+        let now = clock()
+        lock.lock()
+        defer { lock.unlock() }
+        if let index = transfers.firstIndex(where: {
+            Self.transferKey(direction: $0.direction, fileID: $0.fileID, fileName: $0.fileName) == key
+        }) {
+            var record = transfers.remove(at: index)
+            record.date = now
+            record.fileName = fileName
+            record.byteCount = byteCount
+            record.status = .running
+            if start > 0 {
+                record.sentBytes = max(record.sentBytes, min(start, byteCount))
+                record.resumeCount += 1
+            } else {
+                record.sentBytes = 0
+                record.resumeCount = 0
+            }
+            transfers.insert(record, at: 0)
+            return record.id
+        }
         let record = TransferRecord(
             id: UUID(),
-            date: clock(),
+            date: now,
             direction: direction,
             fileName: fileName,
-            byteCount: byteCount
+            byteCount: byteCount,
+            sentBytes: min(max(0, start), byteCount),
+            status: .running,
+            isBundle: isBundle,
+            itemCount: itemCount,
+            fileID: fileID,
+            resumeCount: start > 0 ? 1 : 0
         )
-        lock.lock()
         transfers.insert(record, at: 0)
         if transfers.count > 10 { transfers.removeLast(transfers.count - 10) }
-        lock.unlock()
+        return record.id
+    }
+
+    /// 抄送进度（绝对字节数）；只增不减，避免并发连接把进度拉回去。
+    func updateTransferProgress(id: UUID, sent: Int64) {
+        let now = clock()
+        lock.lock()
+        defer { lock.unlock() }
+        guard let index = transfers.firstIndex(where: { $0.id == id }),
+              transfers[index].status == .running else { return }
+        let bounded = min(max(0, sent), transfers[index].byteCount)
+        if bounded > transfers[index].sentBytes { transfers[index].sentBytes = bounded }
+        transfers[index].date = now
+    }
+
+    /// 结束一次传输：success 为 true 记「完成」，否则记「已中断」。
+    func finishTransfer(id: UUID, completed: Bool) {
+        let now = clock()
+        lock.lock()
+        defer { lock.unlock() }
+        guard let index = transfers.firstIndex(where: { $0.id == id }),
+              transfers[index].status == .running else { return }
+        if completed {
+            transfers[index].status = .completed
+            transfers[index].sentBytes = transfers[index].byteCount
+        } else {
+            transfers[index].status = .interrupted
+        }
+        transfers[index].date = now
+    }
+
+    /// 上传是一次成型的一次性记录；同样的文件名也复用同一行。
+    func recordTransfer(direction: TransferDirection, fileName: String, byteCount: Int64) {
+        let id = beginTransfer(direction: direction, fileName: fileName, byteCount: byteCount)
+        finishTransfer(id: id, completed: true)
     }
 
     func recentTransfers() -> [TransferRecord] {

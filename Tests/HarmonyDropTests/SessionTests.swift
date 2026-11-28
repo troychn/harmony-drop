@@ -63,6 +63,42 @@ struct SessionTests {
         #expect(recent.last?.fileName == "f2")
     }
 
+    @Test("同一个文件重传只占一行，并累加续传次数")
+    func transferMerge() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SessionStore(shareDirectory: dir)
+
+        let first = store.beginTransfer(direction: .download, fileName: "a.mp3", byteCount: 1000, fileID: "abc")
+        store.updateTransferProgress(id: first, sent: 400)
+        store.finishTransfer(id: first, completed: false)
+        #expect(store.recentTransfers().count == 1)
+        #expect(store.recentTransfers()[0].status == .interrupted)
+        #expect(store.recentTransfers()[0].statusText == "已中断 · 可续传")
+
+        let second = store.beginTransfer(
+            direction: .download, fileName: "a.mp3", byteCount: 1000, fileID: "abc", startingAt: 400
+        )
+        #expect(second == first)
+        let resumed = store.recentTransfers()
+        #expect(resumed.count == 1)
+        #expect(resumed[0].status == .running)
+        #expect(resumed[0].resumeCount == 1)
+        #expect(resumed[0].sentBytes == 400)
+        #expect(resumed[0].fraction == 0.4)
+
+        store.updateTransferProgress(id: first, sent: 9999)
+        #expect(store.recentTransfers()[0].sentBytes == 1000)
+        store.updateTransferProgress(id: first, sent: 100)
+        #expect(store.recentTransfers()[0].sentBytes == 1000)
+
+        store.finishTransfer(id: first, completed: true)
+        let done = store.recentTransfers()[0]
+        #expect(done.status == .completed)
+        #expect(done.fraction == 1)
+        #expect(done.statusText == "下载完成")
+    }
+
     @Test("扫描过滤隐藏文件、按名称排序、id 稳定")
     func scan() throws {
         let dir = try makeTempDirectory()
