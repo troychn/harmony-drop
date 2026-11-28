@@ -319,6 +319,7 @@ struct PanelView: View {
                     fileRow(file)
                 }
                 .listStyle(.inset)
+                .id(model.shareDirectory.path)
             }
         }
         .frame(maxHeight: .infinity)
@@ -345,13 +346,14 @@ struct PanelView: View {
                         .truncationMode(.middle)
                 }
             }
-
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Text(Fmt.size(file.size))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
+                .fixedSize()
+                .layoutPriority(1)
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
