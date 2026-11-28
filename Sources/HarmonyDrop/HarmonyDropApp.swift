@@ -228,6 +228,8 @@ final class AppModel {
     private(set) var qrImage: NSImage?
     private(set) var files: [SharedFile] = []
     private(set) var transfers: [TransferRecord] = []
+    /// 手机是否在最近 15 秒内访问过；只影响连接区的状态胶囊。
+    private(set) var phoneActive = false
     private(set) var notice: String?
     private(set) var expiredAt: Date?
 
@@ -320,6 +322,7 @@ final class AppModel {
         status = .stopped
         link = ""
         qrImage = nil
+        phoneActive = false
     }
 
     func quit() {
@@ -430,6 +433,15 @@ final class AppModel {
     /// 每 0.5 秒只刷新传输行，让进度条连续走；扫目录仍按 4 秒一次，别把磁盘扫穿。
     private func polishTransfers() {
         transfers = session.recentTransfers()
+        refreshClientState()
+    }
+
+    /// 连接胶囊每 0.5 秒跟着手机请求走；只在变化时赋值，避免无意义地刷新界面。
+    private func refreshClientState() {
+        let active = session.clientIsActive()
+        if active != phoneActive {
+            phoneActive = active
+        }
     }
 
     private func tick() {
@@ -448,6 +460,7 @@ final class AppModel {
         files = snapshot.files
         transfers = snapshot.transfers
         expiredAt = snapshot.expiredAt
+        refreshClientState()
         if tokenChanged || link.isEmpty {
             rebuildLink()
         }

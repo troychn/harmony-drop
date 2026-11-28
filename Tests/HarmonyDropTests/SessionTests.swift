@@ -40,6 +40,25 @@ struct SessionTests {
         #expect(store.authorize(fresh))
     }
 
+    @Test("手机请求后 15 秒内为活跃，之后恢复等待")
+    func clientActivity() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let clock = ClockBox()
+        let store = SessionStore(shareDirectory: dir, clock: { clock.now })
+        let token = store.currentToken()
+
+        #expect(store.clientIsActive() == false)
+        #expect(store.authorize("zzzzzzzz") == false)
+        #expect(store.clientIsActive() == false)
+
+        #expect(store.authorize(token))
+        #expect(store.clientIsActive())
+
+        clock.now = clock.now.addingTimeInterval(16)
+        #expect(store.clientIsActive() == false)
+    }
+
     @Test("错误 token 被拒绝")
     func wrongToken() throws {
         let dir = try makeTempDirectory()

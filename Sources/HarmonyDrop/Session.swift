@@ -165,6 +165,8 @@ final class SessionStore: @unchecked Sendable {
 
     private var token: String
     private var lastAccess: Date
+    /// 手机端最近一次带有效 token 的请求时间；只用于面板上的「已连接」提示，不参与过期。
+    private var lastClientRequest: Date?
     private var accessCount = 0
     private var files: [SharedFile] = []
     private var transfers: [TransferRecord] = []
@@ -211,6 +213,7 @@ final class SessionStore: @unchecked Sendable {
         guard now.timeIntervalSince(lastAccess) >= ttl else { return false }
         token = TokenGenerator.make()
         lastAccess = now
+        lastClientRequest = nil
         accessCount = 0
         expiredAt = now
         return true
@@ -224,12 +227,14 @@ final class SessionStore: @unchecked Sendable {
         if now.timeIntervalSince(lastAccess) >= ttl {
             token = TokenGenerator.make()
             lastAccess = now
+            lastClientRequest = nil
             accessCount = 0
             expiredAt = now
             return false
         }
         guard candidate == token else { return false }
         lastAccess = now
+        lastClientRequest = now
         accessCount += 1
         return true
     }
@@ -242,11 +247,20 @@ final class SessionStore: @unchecked Sendable {
         return token
     }
 
+    /// 手机端是否在最近 `window` 秒内访问过（面板显示「手机已连接 / 等待扫码」）。
+    func clientIsActive(within window: TimeInterval = 15) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let lastClientRequest else { return false }
+        return clock().timeIntervalSince(lastClientRequest) < window
+    }
+
     func regenerateToken() {
         lock.lock()
         defer { lock.unlock() }
         token = TokenGenerator.make()
         lastAccess = clock()
+        lastClientRequest = nil
         accessCount = 0
     }
 

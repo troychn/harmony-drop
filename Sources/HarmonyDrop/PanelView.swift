@@ -37,21 +37,6 @@ struct PanelView: View {
 
     private var sharePane: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text("分享给手机")
-                    .font(.subheadline)
-                    .fontWeight(.semibold)
-                Spacer(minLength: 8)
-                Text("扫码，或用浏览器打开链接")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 10)
-
-            Divider()
-
             connectBlock
             Divider()
             folderHeader
@@ -61,92 +46,187 @@ struct PanelView: View {
         }
     }
 
+    // MARK: - 左栏：连接
+    //
+    // 连接区是左栏的主视觉：状态 → 二维码 → 一句话说明 → 链接。
+    // 不再用「分享给手机」这种设置页标题，让二维码本身成为入口。
+
     private var connectBlock: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 16) {
-                qrView
+        VStack(spacing: 12) {
+            connectionStatus
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(model.isRunning ? "用手机扫码打开" : "服务还没启动")
-                        .font(.callout)
+            connectVisual
+
+            if model.isRunning {
+                VStack(spacing: 3) {
+                    Text("用手机相机扫一下")
+                        .font(.title3.weight(.semibold))
+                    Text("同一 Wi-Fi 下打开页面，就能下载或上传")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-
-                    Text("手机与 Mac 连同一个 Wi-Fi；首次使用请允许「本地网络」。")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-
-                    Spacer(minLength: 0)
                 }
-            }
 
-            HStack(spacing: 6) {
-                Image(systemName: "link")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-                Text(model.link.isEmpty ? "启动服务后会显示手机访问地址" : model.link)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(model.link.isEmpty ? .secondary : .primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
-            }
-
-            HStack(spacing: 8) {
-                Button("复制链接") { model.copyLink() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.link.isEmpty)
-                    .help("把左侧地址复制到剪贴板")
-
-                Button("在访达中显示") { model.openShareFolder() }
-                    .buttonStyle(.bordered)
-                    .help("在访达里打开当前分享的文件夹")
-
-                Spacer(minLength: 0)
+                linkPill
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 14)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 18)
+        .padding(.top, 16)
         .padding(.bottom, 14)
     }
 
-    @ViewBuilder private var qrView: some View {
-        if model.isRunning, let qrImage = model.qrImage {
-            Image(nsImage: qrImage)
-                .interpolation(.none)
-                .resizable()
-                .frame(width: 118, height: 118)
-                .padding(8)
-                .background(.white, in: .rect(cornerRadius: 8))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+    /// 顶部状态胶囊：等待扫码 / 手机已连接。手机页面每秒轮询一次 /status，
+    /// 所以这里能实时反映「手机是不是还在看这个页面」。
+    @ViewBuilder private var connectionStatus: some View {
+        if model.isRunning {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(model.phoneActive ? Color.green : Color.secondary.opacity(0.35))
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+                Text(model.phoneActive ? "手机已连接" : "等待手机扫码")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(model.phoneActive ? .primary : .secondary)
+                if model.phoneActive {
+                    Text("正在访问")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
                 }
-                .shadow(color: .black.opacity(0.10), radius: 5, y: 2)
-                .accessibilityLabel("手机扫码打开互传台页面")
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(.quaternary.opacity(0.45), in: .capsule)
+            .accessibilityElement(children: .combine)
         } else if model.status == .starting {
-            VStack(spacing: 10) {
+            HStack(spacing: 6) {
                 ProgressView()
+                    .controlSize(.small)
                 Text("正在启动服务…")
-                    .font(.callout)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            .frame(width: 134, height: 134)
-            .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 8))
-        } else {
-            VStack(spacing: 10) {
-                Image(systemName: "qrcode")
-                    .font(.system(size: 40))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-                Button("启动服务") { model.start() }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-            }
-            .frame(width: 134, height: 134)
-            .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 8))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(.quaternary.opacity(0.45), in: .capsule)
         }
+    }
+
+    @ViewBuilder private var connectVisual: some View {
+        switch model.status {
+        case .running:
+            if let qrImage = model.qrImage {
+                qrCard(qrImage)
+            } else {
+                placeholderCard("正在生成二维码…")
+            }
+        case .starting:
+            placeholderCard("正在启动服务…")
+        case .stopped:
+            stoppedCard(
+                title: "服务已暂停",
+                message: "启动后手机才能打开页面。",
+                button: "启动服务"
+            )
+        case .failed(let message):
+            stoppedCard(
+                title: "启动失败",
+                message: message,
+                button: "重试",
+                isError: true
+            )
+        }
+    }
+
+    private func qrCard(_ image: NSImage) -> some View {
+        Image(nsImage: image)
+            .interpolation(.none)
+            .resizable()
+            .frame(width: 148, height: 148)
+            .padding(10)
+            .background(.white, in: .rect(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
+            }
+            .shadow(color: .black.opacity(0.10), radius: 6, y: 3)
+            .accessibilityLabel("手机扫码打开互传台页面")
+    }
+
+    private func placeholderCard(_ title: String) -> some View {
+        VStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(width: 168, height: 168)
+        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 10))
+    }
+
+    private func stoppedCard(
+        title: String,
+        message: String,
+        button: String,
+        isError: Bool = false
+    ) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: isError ? "exclamationmark.triangle" : "qrcode")
+                .font(.system(size: 34))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(isError ? Color.red : Color.secondary)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.headline)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .frame(width: 150)
+            Button(button) { model.start() }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+        }
+        .frame(width: 168, height: 168)
+    }
+
+    private var linkPill: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "link")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+            Text(model.link.isEmpty ? "启动服务后显示地址" : displayLink)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(model.link.isEmpty ? .secondary : .primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .help(model.link)
+            Spacer(minLength: 4)
+            Button {
+                model.copyLink()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "doc.on.doc")
+                        .font(.caption2)
+                    Text("复制")
+                        .font(.caption)
+                }
+                .foregroundStyle(.tint)
+            }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .disabled(model.link.isEmpty)
+            .help("复制链接")
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 7))
+        .frame(maxWidth: 304)
     }
 
     private var folderHeader: some View {
@@ -315,12 +395,7 @@ struct PanelView: View {
             Divider()
 
             if model.transfers.isEmpty {
-                ContentUnavailableView(
-                    "还没有传输记录",
-                    systemImage: "arrow.left.arrow.right",
-                    description: Text("手机下载或上传文件后，最近 10 次会显示在这里。")
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                transfersEmptyState
             } else {
                 List(model.transfers, id: \.id) { item in
                     transferRow(item)
@@ -341,14 +416,110 @@ struct PanelView: View {
         }
     }
 
+    private var transfersEmptyState: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 24)
+
+            HStack(spacing: 14) {
+                deviceTile("iphone", "手机")
+                    .overlay(alignment: .topTrailing) {
+                        if model.phoneActive {
+                            Circle()
+                                .fill(.green)
+                                .frame(width: 7, height: 7)
+                                .padding(8)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+                deviceTile("laptopcomputer", "Mac")
+            }
+            .padding(.bottom, 24)
+
+            Text(model.phoneActive ? "手机已连上，可以开始传了" : "手机连上后，传输会出现在这里")
+                .font(.title3.weight(.semibold))
+                .multilineTextAlignment(.center)
+            Text(model.phoneActive ? "在手机上点「打包下载全部」，或选择文件上传。" : "不用数据线，也不装手机 App。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.top, 4)
+                .padding(.bottom, 22)
+
+            VStack(alignment: .leading, spacing: 14) {
+                onboardingStep(1, "手机连同一个 Wi-Fi", "wifi", done: model.phoneActive)
+                onboardingStep(2, "相机扫码，或打开链接", "qrcode.viewfinder", done: model.phoneActive)
+                onboardingStep(3, "点「打包下载全部」", "arrow.down.circle", active: model.phoneActive)
+            }
+            .frame(maxWidth: 300, alignment: .leading)
+
+            Text("手机页面也能把照片、文件传回 Mac。")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .padding(.top, 20)
+
+            Spacer(minLength: 24)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 24)
+    }
+
+    private func deviceTile(_ symbol: String, _ label: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 26, weight: .regular))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.secondary)
+                .frame(width: 66, height: 66)
+                .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 15))
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func onboardingStep(_ number: Int, _ text: String, _ symbol: String, done: Bool = false, active: Bool = false) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(done ? Color.green.opacity(0.15) : Color.accentColor.opacity(active ? 0.22 : 0.12))
+                    .frame(width: 22, height: 22)
+                if done {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.green)
+                } else {
+                    Text("\(number)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tint)
+                }
+            }
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+            Text(text)
+                .font(.callout.weight(active ? .medium : .regular))
+                .foregroundStyle(done ? Color.secondary : Color.primary)
+            Spacer(minLength: 0)
+        }
+    }
+
     private func transferRow(_ item: TransferRecord) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: transferIcon(item))
-                .font(.body)
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(transferTint(item))
-                .frame(width: 18)
-                .accessibilityLabel(item.statusText)
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(transferTint(item).opacity(0.12))
+                    .frame(width: 26, height: 26)
+                Image(systemName: transferIcon(item))
+                    .font(.system(size: 13, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(transferTint(item))
+            }
+            .accessibilityLabel(item.statusText)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
@@ -446,10 +617,11 @@ struct PanelView: View {
                     model.start()
                 }
             } label: {
-                Label(model.isRunning ? "停止服务" : "启动服务",
-                      systemImage: model.isRunning ? "stop.circle" : "play.circle")
+                Label(model.isRunning ? "暂停服务" : "启动服务",
+                      systemImage: model.isRunning ? "pause.circle" : "play.circle")
             }
-            .help(model.isRunning ? "停止本地服务，手机立即连不上" : "重新启动本地服务")
+            .disabled(model.status == .starting)
+            .help(model.isRunning ? "暂停本地服务，手机立即连不上" : "重新启动本地服务")
 
             Menu {
                 Button("更改分享文件夹…") {
@@ -475,6 +647,13 @@ struct PanelView: View {
 
     private var totalBytes: Int64 {
         model.files.reduce(0) { $0 + $1.size }
+    }
+
+    /// 面板里省掉 http://，给地址和「复制」留出宽度；复制按钮仍然复制完整链接。
+    private var displayLink: String {
+        if model.link.hasPrefix("http://") { return String(model.link.dropFirst(7)) }
+        if model.link.hasPrefix("https://") { return String(model.link.dropFirst(8)) }
+        return model.link
     }
 
     /// 子文件夹里的文件显示所在文件夹（如「30分钟版」），根目录文件不重复显示文件名。
@@ -524,7 +703,7 @@ struct PanelView: View {
         switch model.status {
         case .starting: "正在启动服务…"
         case .running(let port): "运行中 · 端口 \(port)"
-        case .stopped: "服务已停止"
+        case .stopped: "服务已暂停"
         case .failed(let message): "启动失败：\(message)"
         }
     }
