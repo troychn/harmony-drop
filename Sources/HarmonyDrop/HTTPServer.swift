@@ -237,7 +237,7 @@ final class Router: @unchecked Sendable {
             return .text(200, "ok")
         }
         if request.path == "/" {
-            return errorPage(404, "没有可用的链接", "请在 Mac 上打开「互传台」，用手机扫描窗口里的二维码。")
+            return errorPage(404, "没有可用的链接", "请在 Mac 上打开「星海互联」，用手机扫描窗口里的二维码。")
         }
         guard let route = Self.split(path: request.path) else {
             return notFoundPage()
@@ -337,11 +337,11 @@ final class Router: @unchecked Sendable {
         <!doctype html>
         <html lang="zh-CN"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-        <title>上传完成 · 互传台</title>
+        <title>上传完成 · 星海互联</title>
         <style>\(Self.css)</style></head>
         <body><main>
           <h1>已收到 \(saved.count) 个文件</h1>
-          <p class="sub">共 \(Fmt.size(total))，已保存到 Mac 的「下载 › 互传台 › 来自手机」。</p>
+          <p class="sub">共 \(Fmt.size(total))，已保存到 Mac 的「下载 › 星海互联 › 来自手机」。</p>
           <ul class="files">\(rows)</ul>
           <a class="primary" href="\(base)">返回文件列表</a>
         </main></body></html>
@@ -445,7 +445,7 @@ final class Router: @unchecked Sendable {
                 status: 200,
                 headers: [
                     ("Content-Type", "application/zip"),
-                    ("Content-Disposition", Self.contentDisposition("互传台-全部文件.zip")),
+                    ("Content-Disposition", Self.contentDisposition("星海互联-全部文件.zip")),
                     ("Content-Length", "\(stream.totalSize)"),
                     ("Cache-Control", "no-store"),
                 ],
@@ -574,10 +574,10 @@ final class Router: @unchecked Sendable {
         <html lang="zh-CN"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
         <meta name="theme-color" content="#f5f5f7">
-        <title>互传台</title>
+        <title>星海互联</title>
         <style>\(css)</style></head>
         <body><main>
-          <header><h1>互传台</h1><p class="sub">Mac ↔ 手机 · 同一 Wi-Fi 下直传</p></header>
+          <header><h1>星海互联</h1><p class="sub">Mac ↔ 手机 · 同一 Wi-Fi 下直传</p></header>
           \(allButton)
           <ul class="files">\(rows)</ul>
           <p class="hint">下载中和已下载完都会在下面每一行实时显示；中断后重新点同一个文件会从断点接着传。打包下载只是临时合成一个 zip，不会在 Mac 上留下文件。</p>
@@ -585,7 +585,7 @@ final class Router: @unchecked Sendable {
             <h2>上传到 Mac</h2>
             <input type="file" name="file" multiple required>
             <button type="submit">开始上传</button>
-            <p class="hint">单个文件最大 4GB，保存在 Mac 的「下载 › 互传台 › 来自手机」。</p>
+            <p class="hint">单个文件最大 4GB，保存在 Mac 的「下载 › 星海互联 › 来自手机」。</p>
           </form>
           <footer>链接 30 分钟无访问会自动失效，届时请在 Mac 面板重新扫码。</footer>
         </main>
@@ -649,12 +649,12 @@ final class Router: @unchecked Sendable {
         <!doctype html>
         <html lang="zh-CN"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-        <title>\(escape(title)) · 互传台</title>
+        <title>\(escape(title)) · 星海互联</title>
         <style>\(css)</style></head>
         <body><main class="card">
           <h1>\(escape(title))</h1>
           <p>\(escape(message))</p>
-          <p class="hint">在 Mac 上的「互传台」窗口里可以复制新链接或重新生成。</p>
+          <p class="hint">在 Mac 上的「星海互联」窗口里可以复制新链接或重新生成。</p>
         </main></body></html>
         """
     }
@@ -753,7 +753,7 @@ final class Router: @unchecked Sendable {
         errorPage(
             404,
             "链接无效或已过期",
-            "请在 Mac 上的「互传台」面板复制最新链接，或重新扫码。链接超过 30 分钟没有访问会自动换新。"
+            "请在 Mac 上的「星海互联」面板复制最新链接，或重新扫码。链接超过 30 分钟没有访问会自动换新。"
         )
     }
 

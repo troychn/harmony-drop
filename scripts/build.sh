@@ -1,9 +1,10 @@
 #!/bin/bash
-# 构建 release 二进制并组装成 build/HarmonyDrop.app，最后做签名与严格校验。
+# 构建 release 二进制并组装成 build/星海互联.app，最后做签名与严格校验。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP_NAME="HarmonyDrop"
+BIN_NAME="HarmonyDrop"
+APP_NAME="星海互联"
 APP_DIR="build/$APP_NAME.app"
 
 # 本机沙箱里 SwiftPM 的 clang 模块缓存不可写，缓存统一重定向到包内 .cache，
@@ -19,13 +20,13 @@ BIN_PATH="$(swift build -c release --disable-sandbox --show-bin-path)"
 echo "==> 产物目录: $BIN_PATH"
 
 # 覆盖 .app 前先结束旧进程，否则运行中的旧实例会被系统直接 SIGKILL。
-killall "$APP_NAME" 2>/dev/null || true
+killall "$BIN_NAME" 2>/dev/null || true
 sleep 0.3
 
 echo "==> 组装 $APP_DIR"
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
-cp "$BIN_PATH/$APP_NAME" "$APP_DIR/Contents/MacOS/$APP_NAME"
+cp "$BIN_PATH/$BIN_NAME" "$APP_DIR/Contents/MacOS/$BIN_NAME"
 cp Resources/Info.plist "$APP_DIR/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP_DIR/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP_DIR/Contents/PkgInfo"

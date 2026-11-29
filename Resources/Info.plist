@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>
-	<string>互传台</string>
+	<string>星海互联</string>
 	<key>CFBundleExecutable</key>
 	<string>HarmonyDrop</string>
 	<key>CFBundleIconFile</key>
@@ -15,19 +15,19 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>互传台</string>
+	<string>星海互联</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>互传台需要访问本地网络，才能在同一 Wi-Fi 下与你的手机互传文件。</string>
+	<string>星海互联需要访问本地网络，才能在同一 Wi-Fi 下与你的手机互传文件。</string>
 	<key>NSSupportsAutomaticTermination</key>
 	<false/>
 	<key>NSSupportsSuddenTermination</key>

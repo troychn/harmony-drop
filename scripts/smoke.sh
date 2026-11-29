@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 PORT=8848
 BASE="http://127.0.0.1:$PORT"
 ROOT="$PWD/.smoke"
-APP="$PWD/build/HarmonyDrop.app/Contents/MacOS/HarmonyDrop"
+APP="$PWD/build/星海互联.app/Contents/MacOS/HarmonyDrop"
 LOG="$ROOT/app.log"
 APP_PID=""
 

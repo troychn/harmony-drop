@@ -151,7 +151,7 @@ struct PanelView: View {
                     .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5)
             }
             .shadow(color: .black.opacity(0.10), radius: 6, y: 3)
-            .accessibilityLabel("手机扫码打开互传台页面")
+            .accessibilityLabel("手机扫码打开星海互联页面")
     }
 
     private func placeholderCard(_ title: String) -> some View {

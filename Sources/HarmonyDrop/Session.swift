@@ -124,7 +124,7 @@ enum AppPaths {
     /// 手机上传落盘目录。
     static var uploadDirectory: URL {
         URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-            .appending(path: "Downloads/互传台/来自手机", directoryHint: .isDirectory)
+            .appending(path: "Downloads/星海互联/来自手机", directoryHint: .isDirectory)
     }
 
     static let defaultPort: UInt16 = 8848

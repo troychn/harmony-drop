@@ -135,7 +135,7 @@ struct HarmonyDropApp: App {
 
     var body: some Scene {
         // 普通窗口应用：打开即见界面，关掉窗口即退出（服务随之停止）。
-        Window("互传台", id: "main") {
+        Window("星海互联", id: "main") {
             PanelView()
         }
         .defaultSize(width: 780, height: 580)
